@@ -1,0 +1,308 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>quick-cut</title>
+<style>
+  :root {
+    --bg: #f4f4f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6b66; --line: #dcdcd6;
+    --accent: #d9480f; --steel: #59606a; --bridge: #f08c00; --drop: #e03131;
+    --cut-out: #1c7ed6; --cut-in: #2f9e44; --warn-bg: #fff4e6; --warn-ink: #8a3c00;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #151514; --panel: #1f1f1d; --ink: #ecece8; --muted: #9a9a93; --line: #34342f;
+      --steel: #8b939e; --warn-bg: #3a2a14; --warn-ink: #ffc078;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+  header { display: flex; align-items: baseline; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header h1 { margin: 0; font-size: 18px; }
+  header span { color: var(--muted); }
+  main { display: grid; grid-template-columns: 340px 1fr; min-height: calc(100vh - 52px); }
+  aside { border-right: 1px solid var(--line); padding: 14px 16px 40px; overflow-y: auto; max-height: calc(100vh - 52px); background: var(--panel); }
+  section.view { padding: 16px 20px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  details { border-top: 1px solid var(--line); padding: 8px 0; }
+  details:first-of-type { border-top: 0; }
+  summary { cursor: pointer; font-weight: 600; padding: 4px 0; }
+  label.row { display: grid; grid-template-columns: 1fr 110px; align-items: center; gap: 8px; margin: 6px 0; }
+  label.row small { display: block; color: var(--muted); font-size: 12px; }
+  label.check { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+  input[type=number], input[type=text], select { width: 100%; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--ink); font: inherit; }
+  input[type=range] { width: 100%; }
+  .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 18px; text-align: center; cursor: pointer; margin-bottom: 10px; }
+  .drop.over { border-color: var(--accent); }
+  .drop img { max-width: 100%; max-height: 120px; display: block; margin: 8px auto 0; }
+  .toolbar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  button { padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .tabs button.on { border-color: var(--ink); }
+  .stage { flex: 1; min-height: 420px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; display: flex; align-items: center; justify-content: center; padding: 12px; position: relative; }
+  .stage svg, .stage img { max-width: 100%; max-height: calc(100vh - 260px); width: 100%; height: auto; }
+  .stage .empty { color: var(--muted); }
+  .busy::after { content: "Processing…"; position: absolute; top: 10px; right: 14px; color: var(--muted); }
+  .steel { fill: var(--steel); }
+  .bridge { fill: var(--bridge); }
+  .dropped { fill: none; stroke: var(--drop); stroke-dasharray: 2 2; }
+  .cut-out { fill: none; stroke: var(--cut-out); }
+  .cut-in { fill: none; stroke: var(--cut-in); }
+  .pierce { fill: var(--accent); }
+  .hide-paths .cut-out, .hide-paths .cut-in, .hide-paths .pierce { display: none; }
+  .stats { display: flex; gap: 18px; flex-wrap: wrap; color: var(--muted); }
+  .stats b { color: var(--ink); }
+  .warn { background: var(--warn-bg); color: var(--warn-ink); padding: 8px 12px; border-radius: 8px; margin: 0; padding-left: 28px; }
+  .err { color: var(--drop); }
+  .legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; flex-wrap: wrap; }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+  @media (max-width: 800px) {
+    main { grid-template-columns: 1fr; }
+    aside { max-height: none; border-right: 0; border-bottom: 1px solid var(--line); }
+  }
+</style>
+</head>
+<body>
+<header><h1>quick-cut</h1><span>image → cut-ready DXF / G-code for laser &amp; plasma tables</span></header>
+<main>
+<aside>
+  <div class="drop" id="drop">
+    <div id="dropText"><b>Drop an image</b> or click to choose<br><small>High-contrast art works best: logos, silhouettes, line art</small></div>
+    <img id="thumb" hidden alt="">
+    <input type="file" id="file" accept="image/*" hidden>
+  </div>
+
+  <label class="row">Machine
+    <select id="preset">
+      <option value="gweike">Gweike M3 Ultra (fiber laser, mLaser)</option>
+      <option value="plasma">Generic plasma table</option>
+    </select>
+  </label>
+  <label class="row">Units
+    <select id="units"><option value="in">inches</option><option value="mm">mm</option></select>
+  </label>
+
+  <details open><summary>Design</summary>
+    <label class="row">Style
+      <select data-p="mode">
+        <option value="silhouette">Silhouette (dark = steel)</option>
+        <option value="stencil">Sign plate (dark = cut out)</option>
+      </select>
+    </label>
+    <label class="row"><span>Art width</span><input type="number" data-p="width" data-len step="any" value="12"></label>
+    <div id="stencilOpts">
+      <label class="row"><span>Plate border</span><input type="number" data-p="frame_margin" data-len step="any" value="0.75"></label>
+      <label class="row"><span>Corner radius</span><input type="number" data-p="corner_radius" data-len step="any" value="0"></label>
+    </div>
+    <label class="check"><input type="checkbox" data-p="bridges" checked> Add bridges so nothing falls out</label>
+    <label class="row"><span>Bridge width</span><input type="number" data-p="bridge_width" data-len step="any" value="0.15"></label>
+    <label class="check"><input type="checkbox" data-p="keep_loose" checked> Without bridges: keep loose pieces</label>
+  </details>
+
+  <details open><summary>Image tracing</summary>
+    <label class="check"><input type="checkbox" id="autoThr" checked> Auto threshold</label>
+    <label class="row"><span>Threshold <small id="thrVal">auto</small></span><input type="range" id="thr" min="0" max="255" value="128" disabled></label>
+    <label class="check"><input type="checkbox" data-p="invert"> Invert (light = steel)</label>
+    <label class="row"><span>Smoothing</span><input type="number" data-p="blur" min="0" max="10" value="1"></label>
+    <label class="row"><span>Despeckle <small>pixels</small></span><input type="number" data-p="despeckle" min="0" max="10" value="2"></label>
+  </details>
+
+  <details open><summary>Plasma limits</summary>
+    <label class="row"><span>Min feature <small>thinnest steel / slot</small></span><input type="number" data-p="min_feature" data-len step="any" value="0.1"></label>
+    <label class="row"><span>Min hole <small>≈ material thickness</small></span><input type="number" data-p="min_hole" data-len step="any" value="0.15"></label>
+    <label class="row"><span>Min loose piece</span><input type="number" data-p="min_piece" data-len step="any" value="0.25"></label>
+    <label class="row"><span>Path simplify</span><input type="number" data-p="simplify" data-len step="any" value="0.01"></label>
+  </details>
+
+  <details><summary>Machine &amp; G-code</summary>
+    <label class="row"><span>Sheet width</span><input type="number" data-p="sheet_w" data-len step="any" value="24"></label>
+    <label class="row"><span>Sheet height</span><input type="number" data-p="sheet_h" data-len step="any" value="24"></label>
+    <label class="row"><span>Origin X offset</span><input type="number" data-p="origin_x" data-len step="any" value="0.5"></label>
+    <label class="row"><span>Origin Y offset</span><input type="number" data-p="origin_y" data-len step="any" value="0.5"></label>
+    <label class="row"><span>Kerf width</span><input type="number" data-p="kerf" data-len step="any" value="0.06"></label>
+    <label class="row"><span>Lead-in length</span><input type="number" data-p="lead_in" data-len step="any" value="0.1"></label>
+    <label class="row"><span>Feed rate <small>per minute</small></span><input type="number" data-p="feed" data-len step="any" value="100"></label>
+    <label class="row"><span>Pierce delay <small>seconds</small></span><input type="number" data-p="pierce_delay" step="any" value="0.5"></label>
+    <label class="row"><span>Torch on</span><input type="text" data-p="torch_on" value="M3"></label>
+    <label class="row"><span>Torch off</span><input type="text" data-p="torch_off" value="M5"></label>
+    <label class="check"><input type="checkbox" data-p="use_z"> Emit Z moves (no THC / no auto height)</label>
+    <label class="row"><span>Safe Z</span><input type="number" data-p="safe_z" data-len step="any" value="0.5"></label>
+    <label class="row"><span>Pierce Z</span><input type="number" data-p="pierce_z" data-len step="any" value="0.15"></label>
+    <label class="row"><span>Cut Z</span><input type="number" data-p="cut_z" data-len step="any" value="0.06"></label>
+    <label class="row">DXF version
+      <select data-p="dxf_version"><option value="R12">R12 (most compatible)</option><option value="R2000">R2000</option></select>
+    </label>
+    <label class="row"><span>DXF units <small>mLaser expects mm</small></span>
+      <select data-p="dxf_units"><option value="mm">mm</option><option value="in">inches</option></select>
+    </label>
+  </details>
+</aside>
+
+<section class="view">
+  <div class="toolbar">
+    <div class="tabs toolbar">
+      <button id="tabResult" class="on">Cut preview</button>
+      <button id="tabMask">Traced image</button>
+    </div>
+    <label class="check" style="margin:0 0 0 8px"><input type="checkbox" id="showPaths" checked> Show torch paths</label>
+    <span style="flex:1"></span>
+    <button class="primary dl" data-fmt="dxf" disabled>DXF</button>
+    <button class="primary dl" data-fmt="nc" disabled>.nc</button>
+    <button class="primary dl" data-fmt="cnc" disabled>.cnc</button>
+    <button class="dl" data-fmt="svg" disabled>SVG</button>
+  </div>
+  <div class="stats" id="stats"></div>
+  <div class="legend">
+    <span><i style="background:var(--steel)"></i>steel</span>
+    <span><i style="background:var(--bridge)"></i>bridge</span>
+    <span><i style="border:1px dashed var(--drop)"></i>dropped</span>
+    <span><i style="background:var(--cut-out)"></i>outer cut</span>
+    <span><i style="background:var(--cut-in)"></i>hole cut</span>
+    <span><i style="background:var(--accent);border-radius:50%"></i>pierce</span>
+  </div>
+  <ul class="warn" id="warn" hidden></ul>
+  <div class="stage" id="stage"><div class="empty">Upload an image to start.</div></div>
+</section>
+</main>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+let file = null, last = null, tab = "result", timer = null, seq = 0;
+
+// Starting points, not cut charts. Material/power/gas settings live in the machine's own software.
+const PRESETS = {
+  gweike: { units: "mm", v: { // 1200 W fiber laser, 1380 x 920 mm bed; mLaser does lead-ins & kerf
+    width: 300, frame_margin: 20, corner_radius: 5, bridge_width: 3, min_feature: 1.5, min_hole: 2,
+    min_piece: 3, simplify: 0.05, sheet_w: 1380, sheet_h: 920, origin_x: 10, origin_y: 10, kerf: 0.15,
+    lead_in: 2, feed: 2000, pierce_delay: 0.3, use_z: false, safe_z: 10, pierce_z: 3, cut_z: 1,
+    dxf_units: "mm", dxf_version: "R12" } },
+  plasma: { units: "in", v: {
+    width: 12, frame_margin: 0.75, corner_radius: 0, bridge_width: 0.15, min_feature: 0.1, min_hole: 0.15,
+    min_piece: 0.25, simplify: 0.01, sheet_w: 24, sheet_h: 24, origin_x: 0.5, origin_y: 0.5, kerf: 0.06,
+    lead_in: 0.1, feed: 100, pierce_delay: 0.5, use_z: false, safe_z: 0.5, pierce_z: 0.15, cut_z: 0.06,
+    dxf_units: "in", dxf_version: "R12" } },
+};
+
+function applyPreset(name) {
+  const pr = PRESETS[name];
+  $("#units").value = pr.units;
+  for (const [k, v] of Object.entries(pr.v)) {
+    const el = $(`[data-p=${k}]`);
+    if (!el) continue;
+    if (el.type === "checkbox") el.checked = v; else el.value = v;
+  }
+  try { localStorage.setItem("qc-preset", name); } catch {}
+  schedule();
+}
+
+function params() {
+  const p = { units: $("#units").value, threshold: $("#autoThr").checked ? -1 : +$("#thr").value };
+  for (const el of $$("[data-p]")) p[el.dataset.p] = el.type === "checkbox" ? el.checked : el.value;
+  return p;
+}
+
+function form() {
+  const fd = new FormData();
+  fd.append("image", file);
+  fd.append("params", JSON.stringify(params()));
+  return fd;
+}
+
+async function refresh() {
+  if (!file) return;
+  const my = ++seq;
+  $("#stage").classList.add("busy");
+  try {
+    const r = await fetch("/api/preview", { method: "POST", body: form() });
+    const j = await r.json();
+    if (my !== seq) return;
+    if (!r.ok) throw new Error(j.detail || r.statusText);
+    last = j;
+    render();
+    $$(".dl").forEach(b => b.disabled = false);
+  } catch (e) {
+    if (my !== seq) return;
+    last = null;
+    $("#stage").innerHTML = `<div class="empty err">${e.message}</div>`;
+    $("#stats").textContent = "";
+    $("#warn").hidden = true;
+    $$(".dl").forEach(b => b.disabled = true);
+  } finally {
+    if (my === seq) $("#stage").classList.remove("busy");
+  }
+}
+
+function render() {
+  if (!last) return;
+  const u = last.units;
+  $("#stats").innerHTML = [
+    `Size <b>${last.width} × ${last.height} ${u}</b>`,
+    `Parts <b>${last.parts}</b>`, `Holes <b>${last.holes}</b>`, `Pierces <b>${last.pierces}</b>`,
+    `Cut length <b>${last.cut_length} ${u}</b>`, `Est. time <b>${last.est_minutes} min</b>`,
+  ].map(s => `<span>${s}</span>`).join("");
+  const w = $("#warn");
+  w.innerHTML = last.warnings.map(x => `<li>${x}</li>`).join("");
+  w.hidden = !last.warnings.length;
+  const st = $("#stage");
+  st.innerHTML = tab === "result" ? last.svg : `<img src="${last.mask}" alt="traced mask">`;
+  st.classList.toggle("hide-paths", !$("#showPaths").checked);
+}
+
+function schedule() { clearTimeout(timer); timer = setTimeout(refresh, 300); }
+
+function setFile(f) {
+  if (!f) return;
+  file = f;
+  const t = $("#thumb");
+  t.src = URL.createObjectURL(f); t.hidden = false;
+  $("#dropText").innerHTML = `<b>${f.name}</b><br><small>click to replace</small>`;
+  refresh();
+}
+
+const drop = $("#drop");
+drop.onclick = () => $("#file").click();
+$("#file").onchange = e => setFile(e.target.files[0]);
+drop.ondragover = e => { e.preventDefault(); drop.classList.add("over"); };
+drop.ondragleave = () => drop.classList.remove("over");
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove("over"); setFile(e.dataTransfer.files[0]); };
+window.addEventListener("paste", e => { const f = [...e.clipboardData.files][0]; if (f) setFile(f); });
+
+$$("[data-p]").forEach(el => el.addEventListener(el.tagName === "SELECT" || el.type === "checkbox" ? "change" : "input", schedule));
+$("#autoThr").onchange = () => { $("#thr").disabled = $("#autoThr").checked; $("#thrVal").textContent = $("#autoThr").checked ? "auto" : $("#thr").value; schedule(); };
+$("#thr").oninput = () => { $("#thrVal").textContent = $("#thr").value; schedule(); };
+$("[data-p=mode]").addEventListener("change", e => $("#stencilOpts").hidden = e.target.value !== "stencil");
+$("#stencilOpts").hidden = true;
+
+$("#units").onchange = () => {
+  const toMm = $("#units").value === "mm";
+  for (const el of $$("[data-len]")) el.value = toMm ? +(el.value * 25.4).toFixed(2) : +(el.value / 25.4).toFixed(3);
+  schedule();
+};
+
+$("#preset").onchange = () => applyPreset($("#preset").value);
+let saved = null;
+try { saved = localStorage.getItem("qc-preset"); } catch {}
+$("#preset").value = PRESETS[saved] ? saved : "gweike";
+applyPreset($("#preset").value);
+
+$("#showPaths").onchange = render;
+$("#tabResult").onclick = () => { tab = "result"; $("#tabResult").classList.add("on"); $("#tabMask").classList.remove("on"); render(); };
+$("#tabMask").onclick = () => { tab = "mask"; $("#tabMask").classList.add("on"); $("#tabResult").classList.remove("on"); render(); };
+
+$$(".dl").forEach(b => b.onclick = async () => {
+  b.disabled = true;
+  try {
+    const r = await fetch(`/api/export/${b.dataset.fmt}`, { method: "POST", body: form() });
+    if (!r.ok) throw new Error((await r.json()).detail);
+    const blob = await r.blob();
+    const name = (r.headers.get("Content-Disposition") || "").match(/filename="(.+)"/)?.[1] || `art.${b.dataset.fmt}`;
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(blob), download: name });
+    a.click(); URL.revokeObjectURL(a.href);
+  } catch (e) { alert(e.message); }
+  finally { b.disabled = false; }
+});
+</script>
+</body>
+</html>
